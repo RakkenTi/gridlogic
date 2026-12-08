@@ -80,8 +80,8 @@ jobs:
           path: release/portable/
 
   desktop:
-    fail-fast: false
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
@@ -140,8 +140,8 @@ jobs:
 
       - name: Build Tauri desktop application
         env:
-          APPIMAGE_EXTRACT_AND_RUN: 1
-          NO_STRIP: true
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          NO_STRIP: 'true'
         run: |
           if [ -n "${{ matrix.target }}" ]; then
             npx tauri build --target "${{ matrix.target }}"
