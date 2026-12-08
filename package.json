@@ -8,9 +8,14 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:portable": "node scripts/build-portable.mjs --current",
+    "build:portable:all": "node scripts/build-portable.mjs --all",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.0",
     "vite-plugin-singlefile": "^2.0.3",

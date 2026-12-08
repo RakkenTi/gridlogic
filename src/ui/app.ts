@@ -2,6 +2,7 @@ import { generateSpaceEngineersScript } from '../codegen/csharpGenerator';
 import { PRESET_SCRIPTS } from '../presets/presets';
 import { ProjectStore } from '../state/store';
 import type { GeneratedScriptResult } from '../types';
+import { copyTextToClipboard, saveTextFile } from '../platform/host';
 import { ICONS } from './icons';
 import { InspectorView } from './inspector';
 import { PresetsModal, ProjectJsonModal } from './modals';
@@ -283,7 +284,7 @@ export class GridLogicApp {
   private copyScriptToClipboard(): void {
     if (!this.latestResult) return;
     const code = this.latestResult.code;
-    const onCopied = () => {
+    void copyTextToClipboard(code).then(() => {
       this.copyCtaBtn.innerHTML = `${ICONS.check} <span>Copied!</span>`;
       this.copyCtaBtn.classList.add('is-copied');
       this.showToast('C# script copied — paste into your Space Engineers Programmable Block!');
@@ -291,35 +292,10 @@ export class GridLogicApp {
         this.copyCtaBtn.innerHTML = `${ICONS.copy} <span>Copy C#</span>`;
         this.copyCtaBtn.classList.remove('is-copied');
       }, 1800);
-    };
-
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(code).then(onCopied).catch(() => {
-        this.fallbackCopy(code);
-        onCopied();
-      });
-    } else {
-      this.fallbackCopy(code);
-      onCopied();
-    }
+    });
   }
 
-  private fallbackCopy(text: string): void {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      document.execCommand('copy');
-    } catch {
-      // Ignore
-    }
-    document.body.removeChild(ta);
-  }
-
-  private downloadCsFile(): void {
+  private async downloadCsFile(): Promise<void> {
     if (!this.latestResult) return;
     const project = this.store.getProject();
     const safeName =
@@ -327,14 +303,25 @@ export class GridLogicApp {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_|_$/g, '') || 'se_script';
-    const blob = new Blob([this.latestResult.code], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${safeName}.cs`;
-    a.click();
-    URL.revokeObjectURL(url);
-    this.showToast(`Downloaded ${safeName}.cs`);
+    const defaultFileName = `${safeName}.cs`;
+    try {
+      const res = await saveTextFile({
+        defaultFileName,
+        content: this.latestResult.code,
+        mimeType: 'text/plain;charset=utf-8',
+        filterName: 'Space Engineers C# Script',
+        extensions: ['cs'],
+      });
+      if (!res.saved || res.canceled) return;
+      if (res.path) {
+        const baseName = res.path.split(/[\\/]/).pop() || defaultFileName;
+        this.showToast(`Saved ${baseName}`);
+      } else {
+        this.showToast(`Downloaded ${defaultFileName}`);
+      }
+    } catch {
+      this.showToast('Could not save .cs file');
+    }
   }
 
   private showToast(message: string): void {

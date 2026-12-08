@@ -8,6 +8,7 @@ import {
   type OpenBraceContext,
   type TemplateVariableDef,
 } from '../blocks/variables';
+import { copyTextToClipboard } from '../platform/host';
 import type { ScriptBlock } from '../types';
 
 export interface ActiveInputEntry {
@@ -536,31 +537,8 @@ export class VariableAutocompleteController {
       return;
     }
 
-    this.copyTokenToClipboard(token);
+    void copyTextToClipboard(token);
     this.onToast?.(`Copied ${token} — paste into any text field or type { to autocomplete`);
-  }
-
-  private copyTokenToClipboard(text: string): void {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).catch(() => this.fallbackCopy(text));
-    } else {
-      this.fallbackCopy(text);
-    }
-  }
-
-  private fallbackCopy(text: string): void {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      document.execCommand('copy');
-    } catch {
-      // Ignore
-    }
-    document.body.removeChild(ta);
   }
 
   private positionReference(): void {
