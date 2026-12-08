@@ -2,9 +2,17 @@ name: Build & Release Portable + Desktop Apps
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag override (defaults to v<package.json version>)'
+        required: false
+        default: ''
   pull_request:
     paths:
       - 'portable/**'
@@ -17,6 +25,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   web-and-portable:
@@ -194,7 +206,7 @@ jobs:
           path: release/desktop-${{ matrix.label }}/
 
   publish-release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name != 'pull_request'
     needs:
       - web-and-portable
       - desktop
@@ -202,6 +214,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -210,13 +225,52 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            PKG_VER=$(node -p "require('./package.json').version")
+            TAG="v${PKG_VER}"
+          fi
+
           mkdir -p release-files
           find artifacts -type f -exec cp {} release-files/ \;
+          rm -f release-files/SHA256SUMS.txt
+          (cd release-files && LC_ALL=C sha256sum * > SHA256SUMS.txt)
           ls -lh release-files
+
+          printf '## GridLogic %s\n\n' "$TAG" > release-notes.md
+          cat >> release-notes.md <<'EOF'
+          Visual block-based C# script studio and live ship simulator for Space Engineers Programmable Blocks.
+
+          - **Live Website:** https://gridlogic.markmartinez.ca
+
+          ### Native Desktop App (Lightweight OS WebView — Recommended for Desktop)
+          - **Windows (x64):** `GridLogic_*_x64-setup.exe` (NSIS installer), `GridLogic_*_x64_en-US.msi`, or standalone `gridlogic-desktop-windows-x64.exe`
+          - **macOS (Apple Silicon):** `GridLogic_*_aarch64.dmg` or `GridLogic-macos-arm64.app.tar.gz`
+          - **macOS (Intel):** `GridLogic_*_x64.dmg` or `GridLogic-macos-x64.app.tar.gz`
+          - **Linux (x64):** `GridLogic_*_amd64.deb`, `GridLogic-*-1.x86_64.rpm`, `GridLogic_*_amd64.AppImage`, or standalone `gridlogic-desktop-linux-x64`
+
+          ### Portable Single-Binary Executable (Zero Dependencies, Runs Anywhere)
+          Download the single binary for your OS/CPU, run it, and GridLogic opens automatically on `http://127.0.0.1:48173` (pass `--app` for a standalone desktop-style browser window):
+          - **Windows:** `gridlogic-windows-amd64.exe`, `gridlogic-windows-arm64.exe`
+          - **macOS:** `gridlogic-darwin-arm64` (Apple Silicon), `gridlogic-darwin-amd64` (Intel)
+          - **Linux:** `gridlogic-linux-amd64`, `gridlogic-linux-arm64`
+
+          All checksums are included in `SHA256SUMS.txt`.
+          EOF
+
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" release-files/* --clobber --repo "${{ github.repository }}"
+            gh release edit "$TAG" --title "GridLogic $TAG" --notes-file release-notes.md --latest --repo "${{ github.repository }}"
           else
-            gh release create "$TAG" release-files/* --title "GridLogic $TAG" --generate-notes --repo "${{ github.repository }}"
+            gh release create "$TAG" release-files/* \
+              --target "${GITHUB_SHA}" \
+              --title "GridLogic $TAG" \
+              --notes-file release-notes.md \
+              --latest \
+              --repo "${{ github.repository }}"
           fi

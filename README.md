@@ -97,7 +97,16 @@ APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true npm run desktop:build
 
 ---
 
-## Testing & Automated Releases
+## Downloads & Automated Releases
+
+Pre-built portable executables and native desktop installers for Windows, macOS, and Linux are published automatically on [GitHub Releases](https://github.com/RakkenTi/gridlogic/releases/latest).
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) automatically builds, tests, and publishes/updates the GitHub Release whenever changes are pushed to `master`/`main`, a version tag (`v*`) is pushed, or the workflow is triggered manually (`workflow_dispatch`):
+- All 6 portable cross-platform binaries (`linux`, `windows`, `darwin` × `amd64`, `arm64`)
+- Native desktop executables and installers for Linux (`x64`), Windows (`x64`), and macOS (`arm64` & `x64`)
+- Unified `SHA256SUMS.txt` checksums for every release asset
+
+## Testing
 
 Run all test suites locally:
 
@@ -106,8 +115,3 @@ npm test                                    # Frontend & platform adapter tests 
 (cd portable && go test -v -race ./...)     # Portable launcher unit tests (Go)
 cargo test --manifest-path src-tauri/Cargo.toml  # Desktop command unit tests (Rust)
 ```
-
-Pushing a version tag (`git tag vX.Y.Z && git push --tags`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and verifies:
-- All 6 portable cross-platform binaries + `SHA256SUMS.txt`
-- Native desktop executables and installers for Linux (`x64`), Windows (`x64`), and macOS (`arm64` & `x64`)
-- Publishes all artifacts to a GitHub Release for that tag.
