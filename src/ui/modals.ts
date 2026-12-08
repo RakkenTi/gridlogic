@@ -1,3 +1,4 @@
+import { copyTextToClipboard, openTextFile, saveTextFile } from '../platform/host';
 import { PRESET_SCRIPTS } from '../presets/presets';
 import { countAllBlocks } from '../state/store';
 import type { PresetScript } from '../types';
@@ -141,6 +142,7 @@ export class ProjectJsonModal {
           <div class="json-modal-actions">
             <button type="button" class="btn btn-sm btn-secondary" id="json-copy-btn">${ICONS.copy} Copy JSON</button>
             <button type="button" class="btn btn-sm btn-secondary" id="json-download-btn">${ICONS.download} Download .json</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="json-open-btn">${ICONS.upload} Open .json</button>
             <span class="spacer"></span>
             <button type="button" class="btn btn-sm btn-primary" id="json-import-btn">${ICONS.upload} Load JSON into Editor</button>
           </div>
@@ -154,18 +156,55 @@ export class ProjectJsonModal {
 
     this.backdrop.querySelector('.modal-close-btn')?.addEventListener('click', () => this.close());
     this.backdrop.querySelector('#json-copy-btn')?.addEventListener('click', () => {
-      navigator.clipboard?.writeText(area.value).catch(() => {});
-      this.onToast('Project JSON copied to clipboard');
+      void copyTextToClipboard(area.value).then(() => {
+        this.onToast('Project JSON copied to clipboard');
+      });
     });
     this.backdrop.querySelector('#json-download-btn')?.addEventListener('click', () => {
-      const blob = new Blob([area.value], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'gridlogic-blueprint.json';
-      a.click();
-      URL.revokeObjectURL(url);
-      this.onToast('Downloaded gridlogic-blueprint.json');
+      void saveTextFile({
+        defaultFileName: 'gridlogic-blueprint.json',
+        content: area.value,
+        mimeType: 'application/json;charset=utf-8',
+        filterName: 'GridLogic Blueprint',
+        extensions: ['json'],
+      })
+        .then((res) => {
+          if (!res.saved || res.canceled) return;
+          if (res.path) {
+            const baseName = res.path.split(/[\\/]/).pop() || 'gridlogic-blueprint.json';
+            this.onToast(`Saved ${baseName}`);
+          } else {
+            this.onToast('Downloaded gridlogic-blueprint.json');
+          }
+        })
+        .catch(() => {
+          this.onToast('Could not save gridlogic-blueprint.json');
+        });
+    });
+    this.backdrop.querySelector('#json-open-btn')?.addEventListener('click', () => {
+      void openTextFile({
+        filterName: 'GridLogic Blueprint',
+        extensions: ['json'],
+      })
+        .then((opened) => {
+          if (opened.canceled || typeof opened.content !== 'string') return;
+          area.value = opened.content;
+          const res = this.onImport(opened.content);
+          if (res.ok) {
+            errEl.hidden = true;
+            this.onToast(
+              opened.name ? `Loaded ${opened.name}` : 'Blueprint loaded into editor'
+            );
+            this.close();
+          } else {
+            errEl.textContent = res.error || 'Could not import JSON.';
+            errEl.hidden = false;
+          }
+        })
+        .catch(() => {
+          errEl.textContent = 'Could not open selected JSON file.';
+          errEl.hidden = false;
+        });
     });
     this.backdrop.querySelector('#json-import-btn')?.addEventListener('click', () => {
       const res = this.onImport(area.value);

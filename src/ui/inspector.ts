@@ -6,6 +6,7 @@ import type {
   SimExecutionResult,
   SimShipInputs,
 } from '../types';
+import { copyTextToClipboard } from '../platform/host';
 import { renderGuiScreenToCanvas, type LcdAspectMode } from './guiCanvasRenderer';
 import { ICONS } from './icons';
 
@@ -613,7 +614,7 @@ export class InspectorView {
     this.bodyEl.querySelectorAll<HTMLButtonElement>('.copy-name-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const text = btn.dataset.copyName || '';
-        navigator.clipboard?.writeText(text).catch(() => {});
+        void copyTextToClipboard(text);
         this.onToast(`Copied "${text}"`);
       });
     });

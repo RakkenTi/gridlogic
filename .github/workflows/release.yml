@@ -1,0 +1,276 @@
+name: Build & Release Portable + Desktop Apps
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag override (defaults to v<package.json version>)'
+        required: false
+        default: ''
+  pull_request:
+    paths:
+      - 'portable/**'
+      - 'src-tauri/**'
+      - 'scripts/**'
+      - 'src/platform/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/release.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  web-and-portable:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: true
+          cache-dependency-path: portable/go.mod
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Build website bundle
+        run: npm run build
+
+      - name: Sync embedded HTML and run Go tests
+        run: |
+          cp dist/index.html portable/assets/index.html
+          (cd portable && go test -v -race ./...)
+
+      - name: Build cross-platform portable binaries
+        run: npm run build:portable:all -- --skip-web
+
+      - name: Smoke-test Linux portable binary
+        run: |
+          ./release/portable/gridlogic-linux-amd64 --version
+          ./release/portable/gridlogic-linux-amd64 --no-open --port 48173 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:48173/api/health >/dev/null; then
+              break
+            fi
+            sleep 0.25
+          done
+          curl -sf http://127.0.0.1:48173/api/health | grep -q '"app":"gridlogic"'
+          curl -sf http://127.0.0.1:48173/ | grep -q '<title>GridLogic</title>'
+          kill -TERM $SERVER_PID
+          wait $SERVER_PID || true
+          trap - EXIT
+
+      - name: Upload portable binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: gridlogic-portable
+          path: release/portable/
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: linux-x64
+            target: ''
+          - os: windows-latest
+            label: windows-x64
+            target: ''
+          - os: macos-latest
+            label: macos-arm64
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            label: macos-x64
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libxdo-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web frontend
+        run: npm run build
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri desktop application
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          NO_STRIP: 'true'
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            npx tauri build --target "${{ matrix.target }}"
+          else
+            npx tauri build
+          fi
+        shell: bash
+
+      - name: Collect desktop artifacts
+        shell: bash
+        run: |
+          OUT_DIR="release/desktop-${{ matrix.label }}"
+          mkdir -p "$OUT_DIR"
+          if [ -n "${{ matrix.target }}" ]; then
+            TARGET_RELEASE="src-tauri/target/${{ matrix.target }}/release"
+          else
+            TARGET_RELEASE="src-tauri/target/release"
+          fi
+
+          if [ -f "$TARGET_RELEASE/gridlogic-desktop.exe" ]; then
+            cp "$TARGET_RELEASE/gridlogic-desktop.exe" "$OUT_DIR/gridlogic-desktop-${{ matrix.label }}.exe"
+          elif [ -f "$TARGET_RELEASE/gridlogic-desktop" ]; then
+            cp "$TARGET_RELEASE/gridlogic-desktop" "$OUT_DIR/gridlogic-desktop-${{ matrix.label }}"
+          fi
+
+          shopt -s nullglob
+          for f in \
+            "$TARGET_RELEASE"/bundle/deb/*.deb \
+            "$TARGET_RELEASE"/bundle/rpm/*.rpm \
+            "$TARGET_RELEASE"/bundle/appimage/*.AppImage \
+            "$TARGET_RELEASE"/bundle/msi/*.msi \
+            "$TARGET_RELEASE"/bundle/nsis/*.exe \
+            "$TARGET_RELEASE"/bundle/dmg/*.dmg; do
+            cp "$f" "$OUT_DIR/"
+          done
+
+          if [ -d "$TARGET_RELEASE/bundle/macos" ]; then
+            for app in "$TARGET_RELEASE"/bundle/macos/*.app; do
+              app_name=$(basename "$app" .app)
+              tar -C "$TARGET_RELEASE/bundle/macos" -czf "$OUT_DIR/${app_name}-${{ matrix.label }}.app.tar.gz" "$(basename "$app")"
+            done
+          fi
+
+          ls -lh "$OUT_DIR"
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gridlogic-desktop-${{ matrix.label }}
+          path: release/desktop-${{ matrix.label }}/
+
+  publish-release:
+    if: github.event_name != 'pull_request'
+    needs:
+      - web-and-portable
+      - desktop
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            PKG_VER=$(node -p "require('./package.json').version")
+            TAG="v${PKG_VER}"
+          fi
+
+          mkdir -p release-files
+          find artifacts -type f -exec cp {} release-files/ \;
+          rm -f release-files/SHA256SUMS.txt
+          (cd release-files && LC_ALL=C sha256sum * > SHA256SUMS.txt)
+          ls -lh release-files
+
+          printf '## GridLogic %s\n\n' "$TAG" > release-notes.md
+          cat >> release-notes.md <<'EOF'
+          Visual block-based C# script studio and live ship simulator for Space Engineers Programmable Blocks.
+
+          - **Live Website:** https://gridlogic.markmartinez.ca
+
+          ### Native Desktop App (Lightweight OS WebView — Recommended for Desktop)
+          - **Windows (x64):** `GridLogic_*_x64-setup.exe` (NSIS installer), `GridLogic_*_x64_en-US.msi`, or standalone `gridlogic-desktop-windows-x64.exe`
+          - **macOS (Apple Silicon):** `GridLogic_*_aarch64.dmg` or `GridLogic-macos-arm64.app.tar.gz`
+          - **macOS (Intel):** `GridLogic_*_x64.dmg` or `GridLogic-macos-x64.app.tar.gz`
+          - **Linux (x64):** `GridLogic_*_amd64.deb`, `GridLogic-*-1.x86_64.rpm`, `GridLogic_*_amd64.AppImage`, or standalone `gridlogic-desktop-linux-x64`
+
+          ### Portable Single-Binary Executable (Zero Dependencies, Runs Anywhere)
+          Download the single binary for your OS/CPU, run it, and GridLogic opens automatically on `http://127.0.0.1:48173` (pass `--app` for a standalone desktop-style browser window):
+          - **Windows:** `gridlogic-windows-amd64.exe`, `gridlogic-windows-arm64.exe`
+          - **macOS:** `gridlogic-darwin-arm64` (Apple Silicon), `gridlogic-darwin-amd64` (Intel)
+          - **Linux:** `gridlogic-linux-amd64`, `gridlogic-linux-arm64`
+
+          All checksums are included in `SHA256SUMS.txt`.
+          EOF
+
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-files/* --clobber --repo "${{ github.repository }}"
+            gh release edit "$TAG" --title "GridLogic $TAG" --notes-file release-notes.md --latest --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" release-files/* \
+              --target "${GITHUB_SHA}" \
+              --title "GridLogic $TAG" \
+              --notes-file release-notes.md \
+              --latest \
+              --repo "${{ github.repository }}"
+          fi
